@@ -1,2 +1,3 @@
 e44b12fe944d73b88dac141f1270657c7dd8e6620011ff64b37f571a8c5049fc  tests/spec-guard/security-audit.test.ts
 dfdd19be1854eefb77742ce93b2bb4d3cdc24e1c7998a1e610cee64a52eb5870  tests/spec-guard/security.test.ts
+d8519ec5e4d12660bdde98b3935e7540e7e59175ab2e2508f60db9b2f78e2d06  tests/spec-guard/cli.test.ts
