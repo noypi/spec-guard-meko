@@ -54,11 +54,17 @@ describe("detectAC2 (T4 AC-SG-002)", () => {
     }
   });
 
-  it("takes the loud unresolved path when the KB cite is unresolvable", () => {
+  it("emits uncited findings for runScan to cite from .spec-guard.json", () => {
+    // nocites: detectors carry rule + location + evidence only; cites come
+    // from config in the composition root, never from detector code.
     const findings = detectAC2([hunk("src/routes.ts", 7, POS_TEXT)]);
     assert.ok(findings.length >= 1);
-    const loud = findings.filter((f) => f.rule === "citation-unresolved");
-    assert.ok(loud.length >= 1, "unresolvable cite must stay loud via citation-unresolved");
+    for (const f of findings) {
+      assert.equal(f.rule, "unscoped-endpoint");
+      assert.equal(f.kb_doc, "");
+      assert.deepEqual(f.decision_ids, []);
+      assert.deepEqual(f.spec_ids, []);
+    }
   });
 
   it("echoes the hunk file and line on each finding", () => {

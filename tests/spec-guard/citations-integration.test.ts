@@ -1,17 +1,31 @@
-// Citation-gate integration (AC-SG-004 lock for review 0a469d1d fix fdfe4de).
-// Real detector functions on fixture inputs -> gate.ts validateFinding/auditFindings.
-// Spec: spec-guard-cli.md (FR-SG-001..003, AC-SG-004). Hermetic: inline hunks +
-// synthetic in-memory KB row only; no network, no fs, no env, no live KB.
+// Citation-gate integration (AC-SG-004 lock for review 0a469d1d fix fdfe4de;
+// nocites: detectors emit uncited findings, runScan attaches cites from config).
+// Real detector functions on fixture inputs -> runScan cite attach ->
+// gate.ts validateFinding/auditFindings.
+// Spec: spec-guard-cli.md (FR-SG-001..002, FR-SG-004, AC-SG-004). Hermetic:
+// inline hunks + injected synthetic citations map only; no network, no fs,
+// no env, no live KB. No real IDs anywhere — all cites are synthetic
+// fixtures following the kb://spec-guard/… peer pattern.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { detectAC1 } from "../../src/detectors/ac1.mjs";
 import { detectAC2 } from "../../src/detectors/ac2.mjs";
+import { runScan } from "../../src/index.mjs";
 import { validateFinding, auditFindings } from "../../src/spec-guard/citations/gate.ts";
 
-const FR1 = "2d036d3d-1691-4fd3-8ef8-e436beb045cb";
-const FR2 = "a8d354ef-3132-4576-871c-faea95149079";
-const FR3 = "3850b8a2-1cd9-47c0-af86-7a0d5f8980b5";
-const KB_SHAPE = /^kb:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CITATIONS = {
+  "error-envelope": {
+    kb_doc: "kb://spec-guard/error-envelope",
+    decision_ids: ["DECISION-SYNTHETIC"],
+    spec_ids: ["SPEC-SYNTHETIC"],
+  },
+  "unscoped-endpoint": {
+    kb_doc: "kb://spec-guard/unscoped-endpoint",
+    decision_ids: ["DECISION-SYNTHETIC"],
+    spec_ids: ["SPEC-SYNTHETIC"],
+  },
+};
+const KB_SHAPE = /^kb:\/\/[A-Za-z0-9/_-]+$/;
 
 function ac1Hunk() {
   return { file: "src/api.ts", line: 5, text: "res.status(500).json({ msg: 'boom' });" };
@@ -21,40 +35,104 @@ function ac2Hunk() {
   return { file: "src/routes.ts", line: 7, text: "app.get('/v2/widgets', handler);" };
 }
 
-describe("citations-integration (review 0a469d1d fix fdfe4de)", () => {
-  it("AC1 detector finding validates ok with exact FR-SG-001 kb_doc", () => {
+describe("citations-integration (nocites: config-attached cites)", () => {
+  it("AC1 detector emits uncited findings for the composition root to cite", () => {
     const findings = detectAC1([ac1Hunk()]);
     assert.ok(findings.length >= 1, "AC1 pos hunk must fire");
     for (const f of findings) {
-      assert.equal(f.kb_doc, `kb://${FR1}`);
-      assert.match(f.kb_doc, KB_SHAPE);
-      const r = validateFinding(f);
-      assert.equal(r.ok, true);
-      assert.deepEqual(r.missing, []);
+      assert.equal(f.rule, "error-envelope");
+      assert.equal(f.kb_doc, "");
+      assert.deepEqual(f.decision_ids, []);
+      assert.deepEqual(f.spec_ids, []);
     }
   });
 
-  it("AC2 detector finding validates ok with exact FR-SG-002 kb_doc", () => {
+  it("AC2 detector emits uncited findings for the composition root to cite", () => {
     const findings = detectAC2([ac2Hunk()]);
     assert.ok(findings.length >= 1, "AC2 pos hunk must fire");
     for (const f of findings) {
-      assert.equal(f.kb_doc, `kb://${FR2}`);
-      assert.match(f.kb_doc, KB_SHAPE);
-      const r = validateFinding(f);
-      assert.equal(r.ok, true);
-      assert.deepEqual(r.missing, []);
+      assert.equal(f.rule, "unscoped-endpoint");
+      assert.equal(f.kb_doc, "");
+      assert.deepEqual(f.decision_ids, []);
+      assert.deepEqual(f.spec_ids, []);
     }
   });
 
-  it("auditFindings over mixed AC1+AC2 batch reports zero violations", () => {
-    const batch = [
-      ...detectAC1([ac1Hunk()]),
-      ...detectAC2([ac2Hunk()]),
-    ];
-    assert.ok(batch.length >= 2, "mixed batch must hold one finding per detector");
-    const audit = auditFindings(batch);
+  it("runScan attaches the fixture config cite and validates ok (AC1)", async () => {
+    const r = await runScan({ hunks: [ac1Hunk()], citations: CITATIONS });
+    assert.equal(r.exitCode, 1);
+    assert.ok(r.findings.length >= 1, "AC1 pos hunk must fire");
+    for (const f of r.findings) {
+      assert.equal(f.kb_doc, "kb://spec-guard/error-envelope");
+      assert.match(f.kb_doc, KB_SHAPE);
+      const v = validateFinding(f);
+      assert.equal(v.ok, true);
+      assert.deepEqual(v.missing, []);
+    }
+  });
+
+  it("runScan attaches the fixture config cite and validates ok (AC2)", async () => {
+    const r = await runScan({ hunks: [ac2Hunk()], citations: CITATIONS });
+    assert.equal(r.exitCode, 1);
+    assert.ok(r.findings.length >= 1, "AC2 pos hunk must fire");
+    for (const f of r.findings) {
+      assert.equal(f.kb_doc, "kb://spec-guard/unscoped-endpoint");
+      assert.match(f.kb_doc, KB_SHAPE);
+      const v = validateFinding(f);
+      assert.equal(v.ok, true);
+      assert.deepEqual(v.missing, []);
+    }
+  });
+
+  it("auditFindings over mixed AC1+AC2 cited batch reports zero violations", async () => {
+    const r = await runScan({ hunks: [ac1Hunk(), ac2Hunk()], citations: CITATIONS });
+    assert.ok(r.findings.length >= 2, "mixed batch must hold one finding per detector");
+    const audit = auditFindings(r.findings);
     assert.equal(audit.exit, 0);
     assert.deepEqual(audit.defects, []);
+  });
+
+  it("missing citations file exits 2 with a usage error, never an uncited finding", async () => {
+    const r = await runScan({
+      hunks: [ac1Hunk()],
+      citationsPath: "/nonexistent-dir/.spec-guard.json",
+    });
+    assert.equal(r.exitCode, 2);
+    assert.deepEqual(r.findings, []);
+    assert.match(String(r.error), /\.spec-guard\.json/);
+  });
+
+  it("unknown rule exits 2 with a usage error, never an uncited finding", async () => {
+    const r = await runScan({
+      hunks: [ac1Hunk()],
+      citations: { "unscoped-endpoint": CITATIONS["unscoped-endpoint"] },
+    });
+    assert.equal(r.exitCode, 2);
+    assert.deepEqual(r.findings, []);
+    assert.match(String(r.error), /no citations mapping for rule "error-envelope"/);
+  });
+
+  it("malformed cites exit 2 (non-kb:// kb_doc, empty id lists)", async () => {
+    for (const bad of [
+      {
+        "error-envelope": {
+          kb_doc: "https://kb/x",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+      },
+      {
+        "error-envelope": {
+          kb_doc: "kb://spec-guard/error-envelope",
+          decision_ids: [],
+          spec_ids: [],
+        },
+      },
+    ]) {
+      const r = await runScan({ hunks: [ac1Hunk()], citations: bad });
+      assert.equal(r.exitCode, 2, `malformed cite must exit 2: ${JSON.stringify(bad)}`);
+      assert.deepEqual(r.findings, [], "malformed cite must emit no findings");
+    }
   });
 
   it("negative: hand-built finding with empty decision_ids FAILS validation (GR-08 T1.12 fix-pin)", () => {
@@ -62,10 +140,10 @@ describe("citations-integration (review 0a469d1d fix fdfe4de)", () => {
       detector: "AC1-error-envelope",
       file: "src/api.ts",
       line: 5,
-      rule: "citation-unresolved",
-      kb_doc: `kb://${FR1}`,
+      rule: "error-envelope",
+      kb_doc: "kb://spec-guard/error-envelope",
       decision_ids: [],
-      spec_ids: ["75659f27-70bc-415b-b44e-24402a034e24"],
+      spec_ids: ["SPEC-SYNTHETIC"],
       message: "hand-built negative case",
     };
     const r = validateFinding(bad);

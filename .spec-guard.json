@@ -1,0 +1,14 @@
+{
+  "citations": {
+    "error-envelope": {
+      "kb_doc": "kb://spec-guard/error-envelope",
+      "decision_ids": ["DECISION-SYNTHETIC"],
+      "spec_ids": ["SPEC-SYNTHETIC"]
+    },
+    "unscoped-endpoint": {
+      "kb_doc": "kb://spec-guard/unscoped-endpoint",
+      "decision_ids": ["DECISION-SYNTHETIC"],
+      "spec_ids": ["SPEC-SYNTHETIC"]
+    }
+  }
+}
