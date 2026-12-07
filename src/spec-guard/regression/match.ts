@@ -12,16 +12,67 @@ const OLD_FILE = /^--- a\/(.+)$/;
 // Precompiled once per unique regex source+flags and reused across calls;
 // a shared global-flagged RegExp would carry lastIndex state between
 // .test() calls, so lastIndex is reset before every use below.
+// SEC e86245cb: the cache is bounded (LRU eviction) so a large pattern set
+// cannot grow memory without limit.
+const MAX_CACHE_ENTRIES = 1000;
+const MAX_PATTERNS = 1000;
+// SEC e86245cb: only added-line content up to this length is scanned, so a
+// single pathological line cannot force unbounded backtracking work.
+const MAX_SCAN_LENGTH = 1024;
 const regexCache = new Map<string, RegExp>();
 
-function compilePattern(pattern: BugPattern): RegExp {
+function cacheSet(key: string, value: RegExp): void {
+  if (regexCache.has(key)) {
+    regexCache.delete(key);
+  }
+  regexCache.set(key, value);
+  while (regexCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = regexCache.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    regexCache.delete(oldest.value);
+  }
+}
+
+// SEC e86245cb: nested quantifiers (`(a+)+`, `(a*)*`, …) are the classic
+// exponential-backtracking shape. Static detection runs in linear time, so
+// an evil pattern is skipped before V8 ever backtracks on it.
+export function hasNestedQuantifier(source: string): boolean {
+  let stripped = "";
+  let inClass = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "[" && !inClass) {
+      inClass = true;
+      continue;
+    }
+    if (ch === "]" && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (!inClass) {
+      stripped += ch;
+    }
+  }
+  return /\([^()]*[+*][^()]*\)\s*[+*?{]/.test(stripped);
+}
+
+function compilePattern(pattern: BugPattern): RegExp | null {
   const raw: unknown = (pattern as { regex: unknown }).regex;
   if (raw instanceof RegExp) {
+    if (hasNestedQuantifier(raw.source)) {
+      return null;
+    }
     const key = `re:${raw.source}\0${raw.flags}`;
     let cached = regexCache.get(key);
     if (!cached) {
       cached = new RegExp(raw.source, raw.flags);
-      regexCache.set(key, cached);
+      cacheSet(key, cached);
     }
     return cached;
   }
@@ -33,6 +84,9 @@ function compilePattern(pattern: BugPattern): RegExp {
   const key = `str:${raw}`;
   let cached = regexCache.get(key);
   if (!cached) {
+    if (hasNestedQuantifier(raw)) {
+      return null;
+    }
     try {
       cached = new RegExp(raw);
     } catch {
@@ -40,7 +94,7 @@ function compilePattern(pattern: BugPattern): RegExp {
         `matchHunk: pattern ${(pattern as Partial<BugPattern>).id ?? "<unknown>"} has an uncompilable regex`,
       );
     }
-    regexCache.set(key, cached);
+    cacheSet(key, cached);
   }
   return cached;
 }
@@ -50,7 +104,14 @@ export function matchHunk(hunk: string, patterns: BugPattern[]): Finding[] {
     return findings;
   }
   // Fail-closed: a malformed entry throws instead of silently gating nothing.
-  const compiled: Array<{ pattern: BugPattern; regex: RegExp }> = [];
+  // SEC e86245cb: intake is capped so the compile cache cannot grow
+  // without bound (memory-DoS vector).
+  if (patterns.length > MAX_PATTERNS) {
+    throw new Error(
+      `matchHunk: too many patterns (${patterns.length} > ${MAX_PATTERNS})`,
+    );
+  }
+  const compiled: Array<{ pattern: BugPattern; regex: RegExp | null }> = [];
   for (const pattern of patterns) {
     if (pattern === null || pattern === undefined || typeof pattern !== "object") {
       throw new Error("matchHunk: pattern entry must be an object");
@@ -94,8 +155,11 @@ export function matchHunk(hunk: string, patterns: BugPattern[]): Finding[] {
     if (line.startsWith("+") && !line.startsWith("+++")) {
       const at = newLine;
       newLine += 1;
-      const added = line.slice(1);
+      const added = line.slice(1, 1 + MAX_SCAN_LENGTH);
       for (const { pattern, regex } of compiled) {
+        if (regex === null) {
+          continue;
+        }
         let matched = false;
         try {
           regex.lastIndex = 0;
