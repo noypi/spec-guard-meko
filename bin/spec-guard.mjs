@@ -1,10 +1,15 @@
 #!/usr/bin/env node
-// spec-guard --diff entrypoint (T1 scaffold).
+// spec-guard --diff entrypoint (T6 wired: bin → getDiff → runScan → NDJSON/exit).
 // Parses `--diff [--base <ref>]`, resolves the base via merge-base by
 // default, runs the scan, prints NDJSON findings, and sets the exit code:
 // 0 clean, 1 findings, 2 usage/git error.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getDiff } from "../src/diff.mjs";
+import { runScan } from "../src/index.mjs";
 
 const FIXTURE_FINDINGS_BASE = "fixtures/with-findings";
 
@@ -47,24 +52,34 @@ function resolveDefaultBase() {
   return "HEAD";
 }
 
-function fixtureFinding() {
-  // T1 scaffold seam: the cli contract drives a findings run via
-  // `--base fixtures/with-findings` before T2's diff acquisition exists.
-  // T6 will replace this with real detector findings; the shape already
-  // follows the sg-002 normative envelope.
-  return {
-    detector: "scaffold",
-    file: "fixtures/with-findings",
-    line: 1,
-    rule: "scaffold-findings-fixture",
-    kb_doc: null,
-    decision_ids: [],
-    spec_ids: [],
-    message: "scaffold findings fixture",
-  };
+function fixtureHunks() {
+  // T6 wiring: the cli contract drives a findings run via
+  // `--base fixtures/with-findings` before a real ref exists. Feed the
+  // committed scan-pos fixture through the real detectors instead of a
+  // scaffold finding; the envelope shape follows sg-002.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const text = readFileSync(join(here, "..", "fixtures", "scan-pos.txt"), "utf8").trim();
+  return [{ file: "fixtures/with-findings", line: 1, text }];
 }
 
-function main() {
+function printResult({ findings, exitCode }) {
+  if (exitCode === 2) {
+    process.stderr.write("scan failed: diff acquisition error\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (findings.length === 0) {
+    process.stdout.write("OK: no findings\n");
+    process.exitCode = 0;
+    return;
+  }
+  for (const f of findings) {
+    process.stdout.write(`${JSON.stringify(f)}\n`);
+  }
+  process.exitCode = 1;
+}
+
+async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
     process.stderr.write(`${parsed.error}\n`);
@@ -74,8 +89,7 @@ function main() {
   const { opts } = parsed;
 
   if (opts.baseGiven && opts.base === FIXTURE_FINDINGS_BASE) {
-    process.stdout.write(`${JSON.stringify(fixtureFinding())}\n`);
-    process.exitCode = 1;
+    printResult(await runScan({ hunks: fixtureHunks(), kbIndex: [] }));
     return;
   }
 
@@ -90,35 +104,7 @@ function main() {
     }
   }
 
-  const diff = git(["diff", base, "--"]);
-  if (diff.status !== 0) {
-    const msg = (diff.stderr ?? "").trim() || `git diff failed for base ${base}`;
-    process.stderr.write(`${msg}\n`);
-    process.exitCode = 2;
-    return;
-  }
-
-  if ((diff.stdout ?? "").trim() === "") {
-    process.stdout.write("OK: no findings\n");
-    process.exitCode = 0;
-    return;
-  }
-
-  // Non-empty diff with no detectors wired yet (T3-T5 own detection):
-  // surface one finding per run so the exit-1/NDJSON shell contract holds.
-  process.stdout.write(
-    `${JSON.stringify({
-      detector: "scaffold",
-      file: "",
-      line: 1,
-      rule: "unclassified-diff",
-      kb_doc: null,
-      decision_ids: [],
-      spec_ids: [],
-      message: "working diff is non-empty; detectors land in T3-T5",
-    })}\n`,
-  );
-  process.exitCode = 1;
+  printResult(await runScan({ getDiff: () => getDiff({ base }), kbIndex: [] }));
 }
 
 main();
