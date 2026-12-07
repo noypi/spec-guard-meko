@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runScan } from "../../src/index.mjs";
-import { detectAC3 } from "../../src/detectors/ac3.mjs";
 import { getDiff } from "../../src/diff.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,7 +16,6 @@ function run(args: string[]) {
 // T7 — Security denial tests (VERIFY sg-impl.security APPROVE).
 // Interfaces: `spec-guard --diff [--base <ref>]` exit 0/1/2 NDJSON;
 // `getDiff(opts {base}): Promise<Hunk[]> throws DiffError`;
-// `detectAC3(hunks, kbIndex): Finding[]` (literal substring match);
 // `runScan(opts): Promise<{findings, exitCode}>` exit 2 on diff failure.
 // Hermetic (T1.12): hostile --base cases use bogus refs so git rev-parse
 // fails before any live-tree diff is read; inline hunks only otherwise.
@@ -56,22 +54,6 @@ describe("security denials (T7)", () => {
       assert.ok(!line.includes("\n"), "finding must serialize to a single NDJSON line");
       assert.deepEqual(JSON.parse(line), f, "finding line must round-trip through JSON.parse");
     }
-  });
-
-  it("(c) evil kbIndex pattern .* )( is a literal substring: no crash, no regex match", () => {
-    const evil = ".*)(";
-    const kbIndex = [{ pattern: evil, kb_doc: "", decision_ids: [], spec_ids: [] }];
-    let literal: ReturnType<typeof detectAC3>;
-    assert.doesNotThrow(() => {
-      literal = detectAC3([{ file: "src/a.ts", line: 1, text: `prefix ${evil} suffix` }], kbIndex);
-    }, "evil pattern must not throw");
-    assert.equal(literal!.length, 1, "literal occurrence of the evil pattern must match");
-    assert.ok(literal![0].message.includes(evil), "finding must echo the literal pattern");
-    let regexWouldMatch: ReturnType<typeof detectAC3>;
-    assert.doesNotThrow(() => {
-      regexWouldMatch = detectAC3([{ file: "src/a.ts", line: 1, text: "anything at all" }], kbIndex);
-    });
-    assert.deepEqual(regexWouldMatch!, [], "must not behave as a regex: plain text must not match .* )(");
   });
 
   it("(d) getDiff failure resolves exit 2 with generic stderr and no stack on stdout", async () => {

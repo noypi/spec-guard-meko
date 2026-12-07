@@ -6,7 +6,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { detectAC1 } from "../../src/detectors/ac1.mjs";
 import { detectAC2 } from "../../src/detectors/ac2.mjs";
-import { detectAC3 } from "../../src/detectors/ac3.mjs";
 import { validateFinding, auditFindings } from "../../src/spec-guard/citations/gate.ts";
 
 const FR1 = "2d036d3d-1691-4fd3-8ef8-e436beb045cb";
@@ -20,19 +19,6 @@ function ac1Hunk() {
 
 function ac2Hunk() {
   return { file: "src/routes.ts", line: 7, text: "app.get('/v2/widgets', handler);" };
-}
-
-function ac3Hunk() {
-  return { file: "src/db.ts", line: 21, text: "q('SELECT * FROM t WHERE id = ' + id); // string-concat-sql-query" };
-}
-
-function ac3KbRow() {
-  return {
-    pattern: "string-concat-sql-query",
-    kb_doc: `kb://${FR3}`,
-    decision_ids: ["a55d0d4d-7254-4fcb-bc42-ac8762ac69ae"],
-    spec_ids: ["75659f27-70bc-415b-b44e-24402a034e24"],
-  };
 }
 
 describe("citations-integration (review 0a469d1d fix fdfe4de)", () => {
@@ -60,25 +46,12 @@ describe("citations-integration (review 0a469d1d fix fdfe4de)", () => {
     }
   });
 
-  it("AC3 detector finding validates ok with exact FR-SG-003 kb_doc", () => {
-    const findings = detectAC3([ac3Hunk()], [ac3KbRow()]);
-    assert.ok(findings.length >= 1, "AC3 pos pattern must fire");
-    for (const f of findings) {
-      assert.equal(f.kb_doc, `kb://${FR3}`);
-      assert.match(f.kb_doc, KB_SHAPE);
-      const r = validateFinding(f);
-      assert.equal(r.ok, true);
-      assert.deepEqual(r.missing, []);
-    }
-  });
-
-  it("auditFindings over mixed AC1+AC2+AC3 batch reports zero violations", () => {
+  it("auditFindings over mixed AC1+AC2 batch reports zero violations", () => {
     const batch = [
       ...detectAC1([ac1Hunk()]),
       ...detectAC2([ac2Hunk()]),
-      ...detectAC3([ac3Hunk()], [ac3KbRow()]),
     ];
-    assert.ok(batch.length >= 3, "mixed batch must hold one finding per detector");
+    assert.ok(batch.length >= 2, "mixed batch must hold one finding per detector");
     const audit = auditFindings(batch);
     assert.equal(audit.exit, 0);
     assert.deepEqual(audit.defects, []);

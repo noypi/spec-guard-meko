@@ -8,7 +8,8 @@
 //  (2) bin/spec-guard.mjs parseArgs: `--base` value undefined or startsWith("--") => usage error
 //  (3) src/index.mjs isTestOrFixturePath(): fixtures/** skipped only with extension
 //  (4) bin parseArgs errors => stderr usage + exit 2; runScan diff failure => exit 2, generic stderr
-//  (5) src/detectors/ac3.mjs detectAC3: text.includes(row.pattern), empty patterns filtered
+//  (5) src/spec-guard/regression/ is the sole AC-SG-003 path (dupe-drop p2-A:
+//      src/detectors/ac3.mjs removed; literal-substring semantics retired)
 //  (6) src/spec-guard/citations/gate.ts isResolvableKbDoc: kb:// + length > 5
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +17,6 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDiff } from "../../src/diff.mjs";
-import { detectAC3 } from "../../src/detectors/ac3.mjs";
 import { runScan, isTestOrFixturePath } from "../../src/index.mjs";
 import { validateFinding, auditFindings } from "../../src/spec-guard/citations/gate.ts";
 
@@ -84,17 +84,15 @@ describe("security audit (run/dsh-1 @7fb6d37)", () => {
     assert.equal(isTestOrFixturePath("fixtures/with-findings"), false, "bare sentinel still scans");
     assert.equal(isTestOrFixturePath("fixtures/evil.ts"), true, "fixtures with extension are skipped");
     assert.equal(isTestOrFixturePath("fixtures/../src/api.ts"), true, "traversal-styled fixture path is skipped");
-    const kbIndex = [
-      { pattern: "EVIL-PATTERN-123", kb_doc: "kb://t/d", decision_ids: ["D1"], spec_ids: ["S1"] },
-    ];
+    // NOTE (dupe-drop p2-A): firing control re-pointed from the removed AC3
+    // kbIndex mechanism to the remaining AC1 detector; scoping intent unchanged.
+    const prodText = "res.status(500).json({ msg: 'boom' })";
     const scoped = await runScan({
-      hunks: [{ file: "fixtures/evil.ts", line: 1, text: "EVIL-PATTERN-123" }],
-      kbIndex,
+      hunks: [{ file: "fixtures/evil.ts", line: 1, text: prodText }],
     });
     assert.deepEqual(scoped.findings, [], "finding in fixtures/evil.ts must be scoped out");
     const prod = await runScan({
-      hunks: [{ file: "src/api.ts", line: 1, text: "EVIL-PATTERN-123" }],
-      kbIndex,
+      hunks: [{ file: "src/api.ts", line: 1, text: prodText }],
     });
     assert.equal(prod.findings.length, 1, "same pattern in prod path must still fire");
   });
@@ -117,31 +115,6 @@ describe("security audit (run/dsh-1 @7fb6d37)", () => {
     });
     assert.equal(r.exitCode, 2, "diff failure must resolve exit 2");
     assert.deepEqual(r.findings, [], "diff failure must yield no findings");
-  });
-
-  it("(5) AC3 uses literal includes semantics, never regex", () => {
-    const evil = ".*)(";
-    const kbIndex = [{ pattern: evil, kb_doc: "kb://t/d", decision_ids: ["D1"], spec_ids: ["S1"] }];
-    const literal = detectAC3([{ file: "src/a.ts", line: 1, text: `prefix ${evil} suffix` }], kbIndex);
-    assert.equal(literal.length, 1, "literal occurrence must match");
-    const regexWould = detectAC3([{ file: "src/a.ts", line: 1, text: "anything at all" }], kbIndex);
-    assert.deepEqual(regexWould, [], "plain text must not match .* )( as a regex");
-  });
-
-  it("(5b) AC3 ignores empty patterns and empty KB", () => {
-    assert.deepEqual(
-      detectAC3([{ file: "src/a.ts", line: 1, text: "x" }], []),
-      [],
-      "empty KB must yield no findings",
-    );
-    assert.deepEqual(
-      detectAC3(
-        [{ file: "src/a.ts", line: 1, text: "x" }],
-        [{ pattern: "", kb_doc: "kb://t/d", decision_ids: ["D1"], spec_ids: ["S1"] }],
-      ),
-      [],
-      "empty pattern rows must be filtered",
-    );
   });
 
   it("(6) gate rejects non-kb:// kb_doc values", () => {
