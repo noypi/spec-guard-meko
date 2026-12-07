@@ -11,6 +11,20 @@ import { detectAC1 } from "./detectors/ac1.mjs";
 import { detectAC2 } from "./detectors/ac2.mjs";
 import { detectAC3 } from "./detectors/ac3.mjs";
 
+// Test/fixture paths are not API surface, so AC1/AC2/AC3 content scanning
+// skips them: `*.test.ts`, `tests/helpers/**` (incl. `tests/<suite>/helpers/`),
+// and extension-bearing `fixtures/**` files. The bare `fixtures/<ref>`
+// CLI sentinel (no extension) is not a repo file and still scans, so the
+// findings-fixture exit-1 wiring is unchanged. Single predicate applied once
+// to the hunk list before all three detectors; prod paths unaffected.
+export function isTestOrFixturePath(file) {
+  const f = String(file ?? "");
+  if (/(^|\/)[^/]*\.test\.ts$/.test(f)) return true;
+  if (/(^|\/)tests\/(.+\/)?helpers\//.test(f)) return true;
+  if (/(^|\/)fixtures\/(.+\/)?[^/]*\.[^/]+$/.test(f)) return true;
+  return false;
+}
+
 export async function runScan(opts = {}) {
   let hunks;
   if (Array.isArray(opts.hunks)) {
@@ -32,10 +46,11 @@ export async function runScan(opts = {}) {
     return { findings: [], exitCode: 0 };
   }
   const kbIndex = Array.isArray(opts.kbIndex) ? opts.kbIndex : [];
+  const scoped = hunks.filter((h) => !isTestOrFixturePath(h?.file));
   const findings = [
-    ...detectAC1(hunks),
-    ...detectAC2(hunks),
-    ...detectAC3(hunks, kbIndex),
+    ...detectAC1(scoped),
+    ...detectAC2(scoped),
+    ...detectAC3(scoped, kbIndex),
   ];
   return { findings, exitCode: findings.length > 0 ? 1 : 0 };
 }
