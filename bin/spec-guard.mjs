@@ -67,11 +67,12 @@ function resolveDefaultBase() {
 function fixtureHunks() {
   // T6 wiring: the cli contract drives a findings run via
   // `--base fixtures/with-findings` before a real ref exists. Feed the
-  // committed scan-pos fixture through the real detectors instead of a
-  // scaffold finding; the envelope shape follows sg-002.
+  // committed demo fixture through the real detectors instead of a
+  // scaffold finding; the envelope shape follows sg-002. The hunk is
+  // labeled with its real source path, which exists relative to cwd.
   const here = dirname(fileURLToPath(import.meta.url));
-  const text = readFileSync(join(here, "..", "fixtures", "scan-pos.txt"), "utf8").trim();
-  return [{ file: "fixtures/with-findings", line: 1, text }];
+  const text = readFileSync(join(here, "..", "fixtures", "demo", "with-findings.txt"), "utf8").trim();
+  return [{ file: "fixtures/demo/with-findings.txt", line: 1, text }];
 }
 
 function printResult({ findings, exitCode, error }) {
@@ -101,7 +102,9 @@ async function main() {
   const { opts } = parsed;
 
   if (opts.baseGiven && opts.base === FIXTURE_FINDINGS_BASE) {
-    printResult(await runScan({ hunks: fixtureHunks(), kbIndex: [] }));
+    // Same runScan path as real hunks: the sentinel feeds its hunks
+    // through the getDiff-supplier branch, never a separate validation path.
+    printResult(await runScan({ getDiff: async () => fixtureHunks(), kbIndex: [] }));
     return;
   }
 
