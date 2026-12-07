@@ -14,9 +14,9 @@ import { toFinding } from "../../src/findings.mjs";
 // Hermetic (T1.12): inline hunks + committed fixtures only; injected
 // getDiff fakes; never spawns the bin; never reads the live tree.
 // ASSUMPTION S1: `opts` accepts `{ hunks }` (direct inline hunks, hermetic)
-// and/or `{ getDiff }` (async hunk supplier); `{ kbIndex }` passes through
-// to the AC3 leg. The coder reconciles call sites if the Real names them
-// differently — expected behavior below is unchanged.
+// and/or `{ getDiff }` (async hunk supplier); extra opts (e.g. legacy
+// `{ kbIndex }`) are ignored. The coder reconciles call sites if the Real
+// names them differently — expected behavior below is unchanged.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const POS_TEXT = fs.readFileSync(path.join(here, "../../fixtures/scan-pos.txt"), "utf8").trim();
