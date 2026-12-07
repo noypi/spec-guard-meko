@@ -9,21 +9,53 @@ const HUNK_HEADER = /@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const NEW_FILE = /^\+\+\+ b\/(.+)$/;
 const OLD_FILE = /^--- a\/(.+)$/;
 
+// Precompiled once per unique regex source+flags and reused across calls;
+// a shared global-flagged RegExp would carry lastIndex state between
+// .test() calls, so lastIndex is reset before every use below.
+const regexCache = new Map<string, RegExp>();
+
+function compilePattern(pattern: BugPattern): RegExp {
+  const raw: unknown = (pattern as { regex: unknown }).regex;
+  if (raw instanceof RegExp) {
+    const key = `re:${raw.source}\0${raw.flags}`;
+    let cached = regexCache.get(key);
+    if (!cached) {
+      cached = new RegExp(raw.source, raw.flags);
+      regexCache.set(key, cached);
+    }
+    return cached;
+  }
+  if (typeof raw !== "string" || raw === "") {
+    throw new Error(
+      `matchHunk: pattern ${(pattern as Partial<BugPattern>).id ?? "<unknown>"} is missing its regex`,
+    );
+  }
+  const key = `str:${raw}`;
+  let cached = regexCache.get(key);
+  if (!cached) {
+    try {
+      cached = new RegExp(raw);
+    } catch {
+      throw new Error(
+        `matchHunk: pattern ${(pattern as Partial<BugPattern>).id ?? "<unknown>"} has an uncompilable regex`,
+      );
+    }
+    regexCache.set(key, cached);
+  }
+  return cached;
+}
 export function matchHunk(hunk: string, patterns: BugPattern[]): Finding[] {
   const findings: Finding[] = [];
   if (typeof hunk !== "string" || hunk === "" || !Array.isArray(patterns)) {
     return findings;
   }
+  // Fail-closed: a malformed entry throws instead of silently gating nothing.
   const compiled: Array<{ pattern: BugPattern; regex: RegExp }> = [];
   for (const pattern of patterns) {
     if (pattern === null || pattern === undefined || typeof pattern !== "object") {
-      continue;
+      throw new Error("matchHunk: pattern entry must be an object");
     }
-    try {
-      compiled.push({ pattern, regex: new RegExp(pattern.regex) });
-    } catch {
-      continue;
-    }
+    compiled.push({ pattern, regex: compilePattern(pattern) });
   }
   if (compiled.length === 0) {
     return findings;
@@ -66,6 +98,7 @@ export function matchHunk(hunk: string, patterns: BugPattern[]): Finding[] {
       for (const { pattern, regex } of compiled) {
         let matched = false;
         try {
+          regex.lastIndex = 0;
           matched = regex.test(added);
         } catch {
           matched = false;
@@ -86,6 +119,9 @@ export function matchHunk(hunk: string, patterns: BugPattern[]): Finding[] {
       continue;
     }
     if (line.startsWith("-") && !line.startsWith("---")) {
+      continue;
+    }
+    if (line.startsWith("\\")) {
       continue;
     }
     newLine += 1;

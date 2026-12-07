@@ -61,10 +61,22 @@ export function loadBugPatterns(doc: unknown): BugPattern[] {
         `loadBugPatterns: pattern ${p.id} has no resolvable kb:// kb_doc`,
       );
     }
-    if (!Array.isArray(p.decision_ids) || p.decision_ids.length === 0) {
+    if (
+      !Array.isArray(p.decision_ids) ||
+      p.decision_ids.length === 0 ||
+      !p.decision_ids.every(
+        (id) => typeof id === "string" && (id as string).trim() !== "",
+      )
+    ) {
       throw new Error(`loadBugPatterns: pattern ${p.id} is missing decision_ids`);
     }
-    if (!Array.isArray(p.spec_ids) || p.spec_ids.length === 0) {
+    if (
+      !Array.isArray(p.spec_ids) ||
+      p.spec_ids.length === 0 ||
+      !p.spec_ids.every(
+        (id) => typeof id === "string" && (id as string).trim() !== "",
+      )
+    ) {
       throw new Error(`loadBugPatterns: pattern ${p.id} is missing spec_ids`);
     }
     result.push({
