@@ -19,8 +19,20 @@ function usage() {
 
 function parseArgs(argv) {
   const opts = { diff: false, base: null, baseGiven: false };
+  let positionalOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (!positionalOnly && arg === "--") {
+      // `--` separator: everything after this is a positional operand,
+      // never a flag. This CLI defines no positionals, so any operand
+      // that follows is a usage error — a dash-prefixed token here must
+      // not be reinterpreted as `--base` or any other flag.
+      positionalOnly = true;
+      continue;
+    }
+    if (positionalOnly) {
+      return { error: usage() };
+    }
     if (arg === "--diff") {
       opts.diff = true;
     } else if (arg === "--base") {
@@ -96,7 +108,12 @@ async function main() {
   const base = opts.baseGiven ? opts.base : resolveDefaultBase();
 
   if (opts.baseGiven) {
-    const check = git(["rev-parse", "--verify", base]);
+    // Trailing `--` keeps the ref operand out of the pathspec position:
+    // `rev-parse --verify` rejects `--` placed BEFORE the ref, so the
+    // separator trails it (same convention as the diff calls, whose
+    // argv shape is locked). Dash-led bases still fail closed here with
+    // a non-zero status, never reaching diff acquisition as a flag.
+    const check = git(["rev-parse", "--verify", base, "--"]);
     if (check.status !== 0) {
       process.stderr.write(`unknown base ref: ${base}\n`);
       process.exitCode = 2;
