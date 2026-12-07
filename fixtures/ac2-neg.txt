@@ -1,2 +1,0 @@
-// @spec-scope: specs/widgets.md
-app.get('/v2/widgets', handler);

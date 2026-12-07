@@ -1,1 +1,0 @@
-app.get('/v2/widgets', handler);

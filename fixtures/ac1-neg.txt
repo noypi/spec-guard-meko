@@ -1,1 +1,0 @@
-res.status(500).json({ error: { code: "E_INTERNAL", message: "boom" } });
