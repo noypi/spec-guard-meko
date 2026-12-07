@@ -1,6 +1,16 @@
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { detectAC3 } from "../../src/detectors/ac3.mjs";
+import {
+  makePattern,
+  makeKbDoc,
+  makeKbDocJson,
+  makeHunk,
+  CLEAN_HUNK,
+  REMOVED_ONLY_HUNK,
+} from "./helpers/regression-harness.ts";
+import { loadBugPatterns } from "../../src/spec-guard/regression/patterns.ts";
+import { matchHunk } from "../../src/spec-guard/regression/match.ts";
 
 // T5 — AC3 KB-regression detector (TC-SG-003).
 // Interface: `detectAC3(hunks: Hunk[], kbIndex: Array<{pattern,kb_doc,decision_ids,spec_ids}>): Finding[] detector="AC3-kb-regression"; empty KB => []`
@@ -105,4 +115,118 @@ describe("detectAC3 (T5 AC-SG-003)", () => {
       assert.equal(typeof f.message, "string");
     }
   });
+});
+
+// TC-SG-003 — AC-SG-003 / FR-SG-003 (KB-bug regression).
+// A diff matching a bug pattern recorded in the KB exits non-zero with the
+// matched bug + KB reference; every finding also carries kb_doc +
+// DECISION/SPEC ids per AC-SG-004/RULE-SG-002.
+// Public interfaces under test (PLAN adeede50 batch b1, per task brief):
+//   T1 loadBugPatterns(KB doc JSON) -> BugPattern[]
+//   T2 matchHunk(diff hunk, patterns) -> Finding[]
+// ASSUMPTION (signatures): T1 accepts a parsed KB doc object or a JSON
+// string and throws fail-closed on malformed input; T2 accepts a raw
+// unified-diff hunk string, scans added (`+`) lines only, and returns
+// gate.ts Finding envelopes with file/line parsed from the hunk header.
+// Modules src/spec-guard/regression/patterns.ts and
+// src/spec-guard/regression/match.ts do not exist yet — every test below
+// is expected RED (import failure) until the coder implements the batch.
+
+// ---- T1: loadBugPatterns ----
+
+test("T1 pass: valid KB doc object returns every pattern with fields intact", () => {
+  const patterns = loadBugPatterns(
+    makeKbDoc([makePattern(), makePattern({ id: "KB-BUG-002" })]),
+  );
+  assert.equal(patterns.length, 2);
+  assert.equal(patterns[0].id, "KB-BUG-001");
+  assert.equal(patterns[1].id, "KB-BUG-002");
+  assert.equal(patterns[0].kb_doc, "kb://spec-guard/known-bugs");
+});
+
+test("T1 pass: JSON string form parses identically to the object form", () => {
+  const patterns = loadBugPatterns(makeKbDocJson([makePattern()]));
+  assert.equal(patterns.length, 1);
+  assert.equal(patterns[0].id, "KB-BUG-001");
+});
+
+test("T1 pass: empty patterns array returns empty (clean KB, no gate)", () => {
+  assert.deepEqual(loadBugPatterns(makeKbDoc([])), []);
+});
+
+test("T1 fail-closed: malformed JSON string throws, never yields empty allow-list", () => {
+  assert.throws(() => loadBugPatterns("{not-json"), Error);
+});
+
+test("T1 fail-closed: missing patterns field throws", () => {
+  assert.throws(() => loadBugPatterns({}), Error);
+});
+
+test("T1 fail-closed: null doc throws", () => {
+  assert.throws(() => loadBugPatterns(null), Error);
+});
+
+test("T1 fail-closed: pattern with uncompilable regex throws (no silent skip)", () => {
+  assert.throws(() => loadBugPatterns(makeKbDoc([makePattern({ regex: "([" })])), Error);
+});
+
+test("T1 fail-closed: duplicate pattern ids throw", () => {
+  const doc = makeKbDoc([makePattern(), makePattern()]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: non-kb:// kb_doc throws (citation integrity, RULE-SG-002)", () => {
+  const doc = makeKbDoc([makePattern({ kb_doc: "UNRESOLVED::no-kb-match" })]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+// ---- T2: matchHunk ----
+
+test("T2 pass: added line matching a pattern yields one cited finding", () => {
+  const findings = matchHunk(makeHunk(["res.send(err);"]), [makePattern()]);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].rule, "KB-BUG-001");
+  assert.equal(findings[0].kb_doc, "kb://spec-guard/known-bugs");
+  assert.deepEqual(findings[0].decision_ids, ["DEC-001"]);
+  assert.deepEqual(findings[0].spec_ids, ["SPEC-SG"]);
+});
+
+test("T2 pass: hunk location is parsed from the diff header", () => {
+  const findings = matchHunk(makeHunk(["res.send(err);"], "src/app.ts", 10), [
+    makePattern(),
+  ]);
+  assert.equal(findings[0].file, "src/app.ts");
+  assert.equal(findings[0].line, 11);
+});
+
+test("T2 pass: clean hunk yields no findings (RULE-SG-001 clean diff)", () => {
+  assert.deepEqual(matchHunk(CLEAN_HUNK, [makePattern()]), []);
+});
+
+test("T2 pass: match on a removed-only line yields no findings", () => {
+  assert.deepEqual(matchHunk(REMOVED_ONLY_HUNK, [makePattern()]), []);
+});
+
+test("T2 pass: each matching pattern yields its own finding with its own rule", () => {
+  const hunk = makeHunk(["res.send(err);", "legacyAuth(req);"]);
+  const patterns = [makePattern(), makePattern({ id: "KB-BUG-002", regex: "legacyAuth" })];
+  const findings = matchHunk(hunk, patterns);
+  assert.equal(findings.length, 2);
+  assert.deepEqual(
+    findings.map((f) => f.rule).sort(),
+    ["KB-BUG-001", "KB-BUG-002"],
+  );
+});
+
+test("T2 pass: hunk with regex metacharacters is scanned literally, never throws", () => {
+  const hunk = makeHunk(["const re = /.*(unclosed/; // payload .*([窗"]);
+  assert.deepEqual(matchHunk(hunk, [makePattern()]), []);
+});
+
+test("T2 pass: empty pattern list yields no findings (ASSUMPTION)", () => {
+  assert.deepEqual(matchHunk(makeHunk(["res.send(err);"]), []), []);
+});
+
+test("T2 pass: empty hunk yields no findings (ASSUMPTION)", () => {
+  assert.deepEqual(matchHunk("", [makePattern()]), []);
 });
