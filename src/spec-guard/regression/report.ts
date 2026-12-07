@@ -53,7 +53,18 @@ function describeFinding(f: unknown): string {
 }
 
 export function reportRegression(findings: Finding[]): RegressionReport {
-  const list: Finding[] = Array.isArray(findings) ? findings : [];
+  // Mirror gate.ts auditFindings: a non-array input is a defect that forces
+  // exit 1, never a silent coerce-to-clean exit 0.
+  if (!Array.isArray(findings)) {
+    const { defects } = auditFindings(findings);
+    return {
+      exit: 1,
+      findings: [],
+      defects,
+      summary: `spec-guard regression: 0 finding(s), ${defects.length} defect(s): malformed findings input`,
+    };
+  }
+  const list: Finding[] = findings;
   const { defects } = auditFindings(list);
   const exit: 0 | 1 = list.length === 0 ? 0 : 1;
   const summary =

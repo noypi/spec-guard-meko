@@ -59,7 +59,45 @@ export function hasNestedQuantifier(source: string): boolean {
       stripped += ch;
     }
   }
-  return /\([^()]*[+*][^()]*\)\s*[+*?{]/.test(stripped);
+  // Depth-counting scan: a quantifier applied to a group whose interior
+  // (at any depth) already contains a quantifier is the nested-quantifier
+  // shape, e.g. `(a+)+` and the nested-paren form `((a+))+$` the old flat
+  // `[^()]*` regex missed. Runs in linear time.
+  const isQuantifierChar = (ch: string): boolean =>
+    ch === "+" || ch === "*" || ch === "?";
+  const groupStack: number[] = [];
+  for (let i = 0; i < stripped.length; i += 1) {
+    const ch = stripped[i];
+    if (ch === "(") {
+      groupStack.push(i);
+      continue;
+    }
+    if (ch === ")") {
+      const open = groupStack.pop();
+      if (open === undefined) {
+        continue;
+      }
+      let j = i + 1;
+      while (j < stripped.length && /\s/.test(stripped[j])) {
+        j += 1;
+      }
+      const next = stripped[j];
+      const quantified =
+        next !== undefined &&
+        (isQuantifierChar(next) || (next === "{" && /\d/.test(stripped[j + 1] ?? "")));
+      if (!quantified) {
+        continue;
+      }
+      const interior = stripped.slice(open + 1, i);
+      if (
+        /[+*?]/.test(interior) ||
+        /\{\d/.test(interior)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function compilePattern(pattern: BugPattern): RegExp | null {
@@ -84,15 +122,17 @@ function compilePattern(pattern: BugPattern): RegExp | null {
   const key = `str:${raw}`;
   let cached = regexCache.get(key);
   if (!cached) {
-    if (hasNestedQuantifier(raw)) {
-      return null;
-    }
+    // Fail-closed order: compilability is checked first so an uncompilable
+    // evil-looking string throws instead of returning null silently.
     try {
       cached = new RegExp(raw);
     } catch {
       throw new Error(
         `matchHunk: pattern ${(pattern as Partial<BugPattern>).id ?? "<unknown>"} has an uncompilable regex`,
       );
+    }
+    if (hasNestedQuantifier(raw)) {
+      return null;
     }
     cacheSet(key, cached);
   }
