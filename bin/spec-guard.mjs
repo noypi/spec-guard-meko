@@ -74,9 +74,9 @@ function fixtureHunks() {
   return [{ file: "fixtures/with-findings", line: 1, text }];
 }
 
-function printResult({ findings, exitCode }) {
+function printResult({ findings, exitCode, error }) {
   if (exitCode === 2) {
-    process.stderr.write("scan failed: diff acquisition error\n");
+    process.stderr.write(`${error ?? "scan failed: diff acquisition error"}\n`);
     process.exitCode = 2;
     return;
   }

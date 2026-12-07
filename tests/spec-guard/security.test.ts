@@ -47,7 +47,21 @@ describe("security denials (T7)", () => {
 
   it("(b) hostile diff text with newlines+quotes stays one parseable NDJSON line", async () => {
     const evilText = 'res.status(500).send("boom");\nsecond "quoted" line\nthird `backtick` line';
-    const r = await runScan({ hunks: [{ file: "src/api.ts", line: 7, text: evilText }], kbIndex: [] });
+    const r = await runScan({
+      hunks: [{ file: "src/api.ts", line: 7, text: evilText }],
+      citations: {
+        "error-envelope": {
+          kb_doc: "kb://spec-guard/error-envelope",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+        "unscoped-endpoint": {
+          kb_doc: "kb://spec-guard/unscoped-endpoint",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+      },
+    });
     assert.ok(r.findings.length >= 1, "hostile hunk must still fire a finding, never silent-drop");
     for (const f of r.findings) {
       const line = JSON.stringify(f);

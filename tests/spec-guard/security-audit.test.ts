@@ -93,6 +93,18 @@ describe("security audit (run/dsh-1 @7fb6d37)", () => {
     assert.deepEqual(scoped.findings, [], "finding in fixtures/evil.ts must be scoped out");
     const prod = await runScan({
       hunks: [{ file: "src/api.ts", line: 1, text: prodText }],
+      citations: {
+        "error-envelope": {
+          kb_doc: "kb://spec-guard/error-envelope",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+        "unscoped-endpoint": {
+          kb_doc: "kb://spec-guard/unscoped-endpoint",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+      },
     });
     assert.equal(prod.findings.length, 1, "same pattern in prod path must still fire");
   });

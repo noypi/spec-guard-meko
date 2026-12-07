@@ -22,6 +22,21 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const POS_TEXT = fs.readFileSync(path.join(here, "../../fixtures/scan-pos.txt"), "utf8").trim();
 const CLEAN_TEXT = fs.readFileSync(path.join(here, "../../fixtures/scan-clean.txt"), "utf8").trim();
 
+// Synthetic fixture citations (nocites): runScan attaches these to the
+// uncited detector findings. No real IDs — kb://spec-guard/… peer pattern.
+const CITATIONS = {
+  "error-envelope": {
+    kb_doc: "kb://spec-guard/error-envelope",
+    decision_ids: ["DECISION-SYNTHETIC"],
+    spec_ids: ["SPEC-SYNTHETIC"],
+  },
+  "unscoped-endpoint": {
+    kb_doc: "kb://spec-guard/unscoped-endpoint",
+    decision_ids: ["DECISION-SYNTHETIC"],
+    spec_ids: ["SPEC-SYNTHETIC"],
+  },
+};
+
 function hunk(file, line, text) {
   return { file, line, text };
 }
@@ -86,18 +101,43 @@ describe("runScan (T6 scan wiring + exit contract)", () => {
   });
 
   it("resolves exit 1 with NDJSON findings when a violation hunk is present", async () => {
-    const r = await runScan({ hunks: [hunk("src/api.ts", 12, POS_TEXT)], kbIndex: [] });
+    const r = await runScan({ hunks: [hunk("src/api.ts", 12, POS_TEXT)], citations: CITATIONS });
     assert.ok(r.findings.length >= 1, "violation hunk must fire");
     assert.equal(r.exitCode, 1);
     assertNdjsonRoundTrip(r.findings);
   });
 
-  it("still emits with exit 1 when the citation is unresolvable", async () => {
-    const r = await runScan({ hunks: [hunk("src/api.ts", 12, POS_TEXT)], kbIndex: [] });
-    assert.ok(r.findings.length >= 1);
-    assert.equal(r.exitCode, 1);
-    const loud = r.findings.filter((f) => f.rule === "citation-unresolved");
-    assert.ok(loud.length >= 1, "unresolvable cite must stay loud via citation-unresolved");
+  it("resolves exit 2 with no findings when the citations config is missing", async () => {
+    // nocites: uncited findings are never emitted (RULE-SG-002); a missing
+    // file is a usage error telling the user to add the mapping.
+    const r = await runScan({
+      hunks: [hunk("src/api.ts", 12, POS_TEXT)],
+      citationsPath: "/nonexistent-dir/.spec-guard.json",
+    });
+    assert.equal(r.exitCode, 2);
+    assert.deepEqual(r.findings, []);
+    assert.match(String(r.error), /\.spec-guard\.json/);
+  });
+
+  it("resolves exit 2 with no findings on unknown-rule and malformed cites", async () => {
+    const unknownRule = await runScan({
+      hunks: [hunk("src/api.ts", 12, POS_TEXT)],
+      citations: { "unscoped-endpoint": CITATIONS["unscoped-endpoint"] },
+    });
+    assert.equal(unknownRule.exitCode, 2);
+    assert.deepEqual(unknownRule.findings, []);
+    const malformed = await runScan({
+      hunks: [hunk("src/api.ts", 12, POS_TEXT)],
+      citations: {
+        "error-envelope": {
+          kb_doc: "https://kb/x",
+          decision_ids: ["DECISION-SYNTHETIC"],
+          spec_ids: ["SPEC-SYNTHETIC"],
+        },
+      },
+    });
+    assert.equal(malformed.exitCode, 2);
+    assert.deepEqual(malformed.findings, []);
   });
 
   it("resolves exit 2 when diff acquisition fails", async () => {
@@ -112,7 +152,7 @@ describe("runScan (T6 scan wiring + exit contract)", () => {
   });
 
   it("carries the full finding envelope on every wired finding", async () => {
-    const r = await runScan({ hunks: [hunk("src/api.ts", 12, POS_TEXT)], kbIndex: [] });
+    const r = await runScan({ hunks: [hunk("src/api.ts", 12, POS_TEXT)], citations: CITATIONS });
     assert.ok(r.findings.length >= 1);
     for (const f of r.findings) assertEnvelopeShape(f);
   });

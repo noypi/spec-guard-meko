@@ -48,14 +48,17 @@ describe("detectAC1 (T3 AC-SG-001)", () => {
     for (const f of findings) assertEnvelopeShape(f);
   });
 
-  it("takes the loud unresolved path when the KB cite is unresolvable", () => {
-    // Q-SG-001 resolved-by-sg-002: KB search returned 0 docs, so the envelope
-    // definition is unresolvable — the finding must still be emitted with
-    // rule="citation-unresolved", never silent.
+  it("emits uncited findings for runScan to cite from .spec-guard.json", () => {
+    // nocites: detectors carry rule + location + evidence only; cites come
+    // from config in the composition root, never from detector code.
     const findings = detectAC1([hunk("src/api.ts", 12, POS_TEXT)]);
     assert.ok(findings.length >= 1);
-    const loud = findings.filter((f) => f.rule === "citation-unresolved");
-    assert.ok(loud.length >= 1, "unresolvable cite must stay loud via citation-unresolved");
+    for (const f of findings) {
+      assert.equal(f.rule, "error-envelope");
+      assert.equal(f.kb_doc, "");
+      assert.deepEqual(f.decision_ids, []);
+      assert.deepEqual(f.spec_ids, []);
+    }
   });
 
   it("echoes the hunk file and line on each finding", () => {
