@@ -1,6 +1,7 @@
 // TC-SG-003 — AC-SG-003 / FR-SG-003 (KB-bug regression oracle).
 // Loads bug patterns from a KB doc. Fail-closed: any malformed input
 // throws instead of yielding an empty allow-list that would gate nothing.
+import { hasNestedQuantifier } from "./match.ts";
 
 export interface BugPattern {
   id: string;
@@ -9,6 +10,10 @@ export interface BugPattern {
   decision_ids: string[];
   spec_ids: string[];
 }
+
+// SEC e86245cb: intake cap shared with matchHunk — fail closed instead of
+// building an unbounded allow-list.
+const MAX_PATTERNS = 1000;
 
 function isKbDoc(value: unknown): value is string {
   return (
@@ -34,6 +39,11 @@ export function loadBugPatterns(doc: unknown): BugPattern[] {
   if (!Array.isArray(patterns)) {
     throw new Error("loadBugPatterns: KB doc is missing its patterns array");
   }
+  if (patterns.length > MAX_PATTERNS) {
+    throw new Error(
+      `loadBugPatterns: too many patterns (${patterns.length} > ${MAX_PATTERNS})`,
+    );
+  }
   const seen = new Set<string>();
   const result: BugPattern[] = [];
   for (const entry of patterns) {
@@ -55,6 +65,11 @@ export function loadBugPatterns(doc: unknown): BugPattern[] {
       new RegExp(p.regex);
     } catch {
       throw new Error(`loadBugPatterns: pattern ${p.id} has an uncompilable regex`);
+    }
+    if (hasNestedQuantifier(p.regex)) {
+      throw new Error(
+        `loadBugPatterns: pattern ${p.id} has an unsafe nested-quantifier regex`,
+      );
     }
     if (!isKbDoc(p.kb_doc)) {
       throw new Error(
