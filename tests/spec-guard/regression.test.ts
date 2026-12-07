@@ -180,6 +180,42 @@ test("T1 fail-closed: non-kb:// kb_doc throws (citation integrity, RULE-SG-002)"
   assert.throws(() => loadBugPatterns(doc), Error);
 });
 
+test("T1 fail-closed: empty-string decision_ids throws (MAJOR fix, RULE-SG-002)", () => {
+  const doc = makeKbDoc([
+    makePattern({ decision_ids: [""] }),
+  ]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: empty-string spec_ids throws (MAJOR fix, RULE-SG-002)", () => {
+  const doc = makeKbDoc([makePattern({ spec_ids: [""] })]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: non-string decision_ids throws (MAJOR fix)", () => {
+  const doc = makeKbDoc([
+    makePattern({ decision_ids: [123] as unknown as string[] }),
+  ]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: non-string spec_ids throws (MAJOR fix)", () => {
+  const doc = makeKbDoc([
+    makePattern({ spec_ids: [null] as unknown as string[] }),
+  ]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: empty decision_ids array throws (MAJOR fix)", () => {
+  const doc = makeKbDoc([makePattern({ decision_ids: [] })]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
+test("T1 fail-closed: empty spec_ids array throws (MAJOR fix)", () => {
+  const doc = makeKbDoc([makePattern({ spec_ids: [] })]);
+  assert.throws(() => loadBugPatterns(doc), Error);
+});
+
 // ---- T2: matchHunk ----
 
 test("T2 pass: added line matching a pattern yields one cited finding", () => {
@@ -229,4 +265,36 @@ test("T2 pass: empty pattern list yields no findings (ASSUMPTION)", () => {
 
 test("T2 pass: empty hunk yields no findings (ASSUMPTION)", () => {
   assert.deepEqual(matchHunk("", [makePattern()]), []);
+});
+
+test("T2 fail-closed: null pattern entry throws instead of silently gating nothing", () => {
+  assert.throws(
+    () =>
+      matchHunk(makeHunk(["res.send(err);"]), [
+        null as unknown as ReturnType<typeof makePattern>,
+      ]),
+    Error,
+  );
+});
+
+test("T2 fail-closed: non-object pattern entry throws", () => {
+  assert.throws(
+    () =>
+      matchHunk(makeHunk(["res.send(err);"]), [
+        "KB-BUG-001" as unknown as ReturnType<typeof makePattern>,
+      ]),
+    Error,
+  );
+});
+
+test("T2 fail-closed: pattern entry missing its regex throws", () => {
+  const bad = { ...makePattern(), regex: undefined } as unknown as ReturnType<
+    typeof makePattern
+  >;
+  assert.throws(() => matchHunk(makeHunk(["res.send(err);"]), [bad]), Error);
+});
+
+test("T2 fail-closed: pattern entry with uncompilable regex throws", () => {
+  const bad = { ...makePattern(), regex: "([" };
+  assert.throws(() => matchHunk(makeHunk(["res.send(err);"]), [bad]), Error);
 });
