@@ -1,4 +1,4 @@
-// T2 — Diff acquisition (staged + unstaged vs base).
+// T2 — Diff acquisition (staged + unstaged vs base, plus untracked files).
 // Spec refs: API-SG-001, FR-SG-001.
 // Interface: `getDiff(opts {base: string}): Promise<Array<{file,line,text}>> throws DiffError(message)`
 //
@@ -6,9 +6,14 @@
 // the default executor (array-form `git` spawn, no shell). Tests inject
 // `opts.exec`. One hunk is emitted per `@@` block that contains added lines;
 // `line` is the block's new-side start line and `text` is the added lines
-// joined by `\n`.
+// joined by `\n`. Untracked candidates come from array-form
+// `git ls-files --others --exclude-standard` (respects .gitignore); each
+// readable text file contributes one hunk `{file, line: 1, text}` with the
+// full content. Binary/unreadable files are skipped silently. Untracked
+// candidates already covered by tracked hunks are deduped by file path.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 export class DiffError extends Error {
   constructor(message) {
@@ -107,6 +112,7 @@ export async function getDiff(opts = {}) {
   }
   let stagedOut;
   let unstagedOut;
+  let untrackedOut;
   try {
     // Staged changes vs base; unstaged worktree changes vs index. The union
     // covers staged + unstaged without double-reporting staged hunks (which
@@ -122,5 +128,33 @@ export async function getDiff(opts = {}) {
     if (err instanceof DiffError) throw err;
     throw new DiffError(err?.message ?? String(err));
   }
-  return [...parseUnifiedDiff(stagedOut), ...parseUnifiedDiff(unstagedOut)];
+  try {
+    // Untracked candidates only: brand-new files are invisible to both
+    // `git diff` invocations above. `--exclude-standard` respects
+    // .gitignore, so ignored build output never enters the scan.
+    untrackedOut = await exec(["ls-files", "--others", "--exclude-standard", "--"]);
+  } catch (err) {
+    if (err instanceof DiffError) throw err;
+    throw new DiffError(err?.message ?? String(err));
+  }
+  const tracked = [...parseUnifiedDiff(stagedOut), ...parseUnifiedDiff(unstagedOut)];
+  const seenFiles = new Set(tracked.map((h) => h.file));
+  const readFile = opts.readFile ?? ((p) => readFileSync(p, "utf8"));
+  const untracked = [];
+  for (const name of String(untrackedOut ?? "")
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    if (seenFiles.has(name)) continue;
+    seenFiles.add(name);
+    let text;
+    try {
+      text = readFile(name);
+    } catch {
+      continue;
+    }
+    if (typeof text !== "string" || text.includes(String.fromCharCode(0))) continue;
+    untracked.push({ file: name, line: 1, text });
+  }
+  return [...tracked, ...untracked];
 }
