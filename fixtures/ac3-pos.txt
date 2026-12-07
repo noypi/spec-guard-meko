@@ -1,0 +1,1 @@
+query('SELECT * FROM t WHERE id = ' + id); // string-concat-sql-query
