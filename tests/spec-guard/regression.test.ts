@@ -191,3 +191,56 @@ test("T2 fail-closed: pattern entry with uncompilable regex throws", () => {
   const bad = { ...makePattern(), regex: "([" };
   assert.throws(() => matchHunk(makeHunk(["res.send(err);"]), [bad]), Error);
 });
+
+// ---- T4: TC-SG-003 fixture end-to-end (AC-SG-003 + AC-SG-004) ----
+// KB-bug-reintro diff -> loadBugPatterns -> matchHunk -> reportRegression
+// => exit non-zero (1) with a cited finding (kb_doc + DECISION/SPEC ids).
+// Dynamic import: report.ts does not exist yet, so this test alone is RED
+// (module-not-found) while the T1/T2 tests above stay green.
+
+test("T4 e2e: KB-bug-reintro diff exits non-zero with a cited finding", async () => {
+  const { reportRegression } = await import(
+    "../../src/spec-guard/regression/report.ts"
+  );
+  const patterns = loadBugPatterns(makeKbDocJson([makePattern()]));
+  const hunk =
+    "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -10,2 +10,2 @@\n // context\n+res.send(err);";
+  const findings = matchHunk(hunk, patterns);
+  assert.equal(findings.length, 1);
+  const report = reportRegression(findings);
+  assert.equal(report.exit, 1);
+  assert.equal(report.findings.length, 1);
+  assert.equal(report.findings[0].rule, "KB-BUG-001");
+  assert.equal(report.findings[0].kb_doc, "kb://spec-guard/known-bugs");
+  assert.deepEqual(report.findings[0].decision_ids, ["DEC-001"]);
+  assert.deepEqual(report.findings[0].spec_ids, ["SPEC-SG"]);
+  assert.deepEqual(report.defects, []);
+});
+
+// ---- Security: ReDoS boundedness (SEC e86245cb) ----
+// An evil nested-quantifier pattern over a long line must complete within
+// budget. FAILS until the coder hardens matching (timeout/length cap/
+// safe-regex guard): unhardened V8 backtracking takes seconds here.
+
+test("SEC redos: evil regex over a long line completes within budget", () => {
+  const evil = makePattern({ id: "KB-EVIL", regex: "(a+)+$" });
+  const longLine = `+${"a".repeat(26)}!`;
+  const hunk = `--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,1 @@\n // context\n${longLine}`;
+  const started = Date.now();
+  const findings = matchHunk(hunk, [evil]);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1000, `matchHunk took ${elapsed}ms (budget 1000ms)`);
+  assert.deepEqual(findings, []);
+});
+
+// ---- Security: cache boundedness (SEC e86245cb) ----
+// matchHunk precompiles + caches one RegExp per unique pattern; an
+// unbounded cache is a memory-DoS vector. ASSUMPTION: the hardened
+// implementation caps intake at 1000 patterns and throws beyond it.
+
+test("SEC cache: oversized pattern list is rejected instead of cached unboundedly", () => {
+  const many = Array.from({ length: 1001 }, (_, i) =>
+    makePattern({ id: `KB-BUG-${String(i).padStart(4, "0")}` }),
+  );
+  assert.throws(() => matchHunk(makeHunk(["res.send(err);"]), many), Error);
+});
